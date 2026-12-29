@@ -1,0 +1,89 @@
+name: Build Multica for iPhone
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Official Multica version to build
+        default: v0.19.0
+  push:
+    paths: [".github/workflows/iphone-build.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      APP_ENV: production
+      EXPO_PUBLIC_API_URL: https://api.multica.ai
+      EXPO_PUBLIC_WEB_URL: https://multica.ai
+      EXPO_BUNDLE_IDENTIFIER_PROD: com.selfbuild.multica.mobile
+      EXPO_NO_TELEMETRY: "1"
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      CI: "1"
+    steps:
+      - name: Get the official code
+        uses: actions/checkout@v6.1.0
+        with:
+          repository: multica-ai/multica
+          ref: ${{ inputs.version || 'v0.19.0' }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4.3.0
+
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Make the iPhone project
+        working-directory: apps/mobile
+        run: |
+          pnpm exec expo prebuild -p ios --no-install
+          cd ios && pod install
+
+      - name: Build without signature
+        working-directory: apps/mobile/ios
+        run: |
+          set -o pipefail
+          ws=$(ls -d *.xcworkspace | head -1)
+          scheme="${ws%.xcworkspace}"
+          echo "workspace $ws, scheme $scheme"
+          xcodebuild -version
+          xcodebuild -workspace "$ws" -scheme "$scheme" -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | xcbeautify --quiet
+
+      - name: Pack and check
+        run: |
+          app=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Release-iphoneos/*.app | head -1)
+          plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Info.plist"; }
+          test -s "$app/main.jsbundle"
+          test "$(plist CFBundleIdentifier)" = "$EXPO_BUNDLE_IDENTIFIER_PROD"
+          lipo -archs "$app/$(plist CFBundleExecutable)" | grep -q arm64
+          strings "$app/main.jsbundle" | grep -q "api.multica.ai"
+          echo "name $(plist CFBundleDisplayName), needs iOS $(plist MinimumOSVersion)"
+          mkdir -p out/Payload && cp -R "$app" out/Payload/
+          cd out && zip -qry Multica.ipa Payload && shasum -a 256 Multica.ipa | tee Multica.ipa.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Multica-iPhone
+          path: |
+            out/Multica.ipa
+            out/Multica.ipa.sha256
+          if-no-files-found: error
+
+      - name: Keep the log when it fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
