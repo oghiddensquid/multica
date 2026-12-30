@@ -14,7 +14,11 @@ permissions:
 
 jobs:
   ios:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 90
     env:
       APP_ENV: production
@@ -77,7 +81,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Multica-iPhone
+          name: Multica-iPhone-${{ matrix.mac }}
           path: |
             out/Multica.ipa
             out/Multica.ipa.sha256
@@ -93,6 +97,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log
+          name: build-log-${{ matrix.mac }}
           path: ${{ runner.temp }}/xcodebuild.log
           if-no-files-found: ignore
