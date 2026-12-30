@@ -39,13 +39,16 @@ jobs:
           node-version: 22
 
       - name: Install
-        run: pnpm install --frozen-lockfile
+        run: |
+          set -o pipefail
+          pnpm install --frozen-lockfile 2>&1 | tee "$RUNNER_TEMP/step.log"
 
       - name: Make the iPhone project
         working-directory: apps/mobile
         run: |
-          pnpm exec expo prebuild -p ios --no-install
-          cd ios && pod install
+          set -o pipefail
+          pnpm exec expo prebuild -p ios --no-install 2>&1 | tee "$RUNNER_TEMP/step.log"
+          cd ios && pod install 2>&1 | tee "$RUNNER_TEMP/step.log"
 
       - name: Build without signature
         working-directory: apps/mobile/ios
@@ -79,6 +82,12 @@ jobs:
             out/Multica.ipa
             out/Multica.ipa.sha256
           if-no-files-found: error
+
+      - name: Say why it failed
+        if: failure()
+        run: |
+          cd "$RUNNER_TEMP"
+          { grep -hE '(error:|fatal error|\*\* BUILD FAILED|The following build commands failed)' xcodebuild.log 2>/dev/null | sort -u | head -8; tail -n 12 step.log 2>/dev/null; } | cut -c1-600 | while IFS= read -r l; do [ -n "$l" ] && echo "::error::$l"; done; true
 
       - name: Keep the log when it fails
         if: failure()
